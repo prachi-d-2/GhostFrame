@@ -223,58 +223,149 @@ async function loadReference(blob,name='Reference',id=null){
 $('chooseReference').onclick=()=>$('referencePicker').click();
 $('referencePicker').onchange=e=>{const file=e.target.files[0];if(file)loadReference(file,file.name);e.target.value=''};
 
-// FACE MESH: one lazy model, one in-flight inference at a time. A reference
-// or capture still is prioritized over live work. Model assets are local.
-let mesh=null,meshPromise=null,resultPoints=null,detectBusy=false,referenceAnalyzed=-1;
-const VENDOR=new URL('./vendor/face_mesh/',document.baseURI);
+// FACE TRACKING FIX: use the newer Tasks Vision CPU model, not the legacy
+// GPU FaceMesh graph that failed to initialize on some iPhones.
+let mesh=null,meshPromise=null,detectBusy=false,referenceAnalyzed=-1;
+const TASKS_LOCAL=new URL('./vendor/face_landmarker/',document.baseURI).href;
+const TASKS_CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/';
+const MODEL_CDN='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const detectionContext=detectionCanvas.getContext('2d',{willReadFrequently:true});
+const retryTracking=document.createElement('button');
+retryTracking.type='button';
+retryTracking.textContent='Retry face tracking';
+retryTracking.className='hidden';
+$('beautyStatus').insertAdjacentElement('afterend',retryTracking);
+
+async function createFaceLandmarker(base,modelPath){
+  const {FaceLandmarker,FilesetResolver}=await import(new URL('vision_bundle.mjs',base).href);
+  const files=await FilesetResolver.forVisionTasks(new URL('wasm/',base).href.replace(/\/$/,''));
+  return FaceLandmarker.createFromOptions(files,{
+    baseOptions:{modelAssetPath:modelPath,delegate:'CPU'},
+    runningMode:'IMAGE',
+    numFaces:1,
+    minFaceDetectionConfidence:.35,
+    minFacePresenceConfidence:.35,
+    minTrackingConfidence:.4,
+    outputFaceBlendshapes:false,
+    outputFacialTransformationMatrixes:false
+  });
+}
+
 function initMesh(){
+  if(mesh)return Promise.resolve(mesh);
   if(meshPromise)return meshPromise;
-  state.modelState='loading';setBeautyStatus('Loading local face tracking…');
+  state.modelState='loading';
+  retryTracking.classList.add('hidden');
+  setBeautyStatus('Loading updated face tracking…');
   meshPromise=(async()=>{
-    if(!window.FaceMesh){
-      await new Promise((res,rej)=>{const script=document.createElement('script');script.src=new URL('face_mesh.js',VENDOR).href;script.onload=res;script.onerror=()=>rej(new Error('Face tracking files unavailable'));document.head.append(script)});
+    const sources=[
+      {base:TASKS_LOCAL,model:new URL('face_landmarker.task',TASKS_LOCAL).href,name:'local'},
+      {base:TASKS_CDN,model:MODEL_CDN,name:'online fallback'}
+    ];
+    let lastError;
+    for(const source of sources){
+      try{
+        const model=await createFaceLandmarker(source.base,source.model);
+        mesh=model;state.modelState='ready';state.modelError=null;
+        state.trackingSource=source.name;
+        setBeautyStatus('Face tracking ready ('+source.name+') · look at the camera');
+        return model;
+      }catch(error){
+        lastError=error;
+        console.warn('Face tracking '+source.name+' failed:',error);
+        if(source.name==='local')setBeautyStatus('Local model unavailable · trying online fallback…');
+      }
     }
-    const m=new window.FaceMesh({locateFile:f=>new URL(f,VENDOR).href});
-    m.setOptions({maxNumFaces:1,refineLandmarks:false,minDetectionConfidence:.5,minTrackingConfidence:.5,selfieMode:false});
-    m.onResults(results=>{resultPoints=results.multiFaceLandmarks?.[0]||null});
-    if(m.initialize)await m.initialize();
-    mesh=m;state.modelState='ready';setBeautyStatus('Face tracking ready');return mesh;
-  })().catch(e=>{console.warn('Face tracking:',e);state.modelState='error';state.modelError=e;state.livePoints=null;setBeautyStatus('Face tracking unavailable. Reload online; brightness and glow still work.');updateAlignment();return null});
+    throw lastError||new Error('Unable to initialize face model');
+  })().catch(error=>{
+    state.modelState='error';state.modelError=error;state.livePoints=null;state.liveAt=0;
+    const detail=String(error?.message||error).replace(/\s+/g,' ').slice(0,140);
+    setBeautyStatus('Face tracking unavailable: '+detail+' · Retry online.');
+    retryTracking.classList.remove('hidden');
+    console.error('Face tracking initialization failed:',error);updateAlignment();
+    return null;
+  }).finally(()=>{meshPromise=null});
   return meshPromise;
 }
-async function infer(source,w,h){
-  const m=await initMesh();if(!m)return null;
-  const d=C.dimensions({width:w,height:h},480);
-  if(detectionCanvas.width!==d.width)detectionCanvas.width=d.width;
-  if(detectionCanvas.height!==d.height)detectionCanvas.height=d.height;
-  detectionCanvas.getContext('2d').drawImage(source,0,0,d.width,d.height);resultPoints=null;
-  await m.send({image:detectionCanvas});
-  return resultPoints;
+
+function trackingFailed(error){
+  console.warn('Face tracking inference:',error);
+  if(mesh){try{mesh.close()}catch{}}
+  mesh=null;state.modelState='error';state.modelError=error;
+  state.livePoints=null;state.liveAt=0;referenceAnalyzed=-1;
+  setBeautyStatus('Face tracking failed: '+String(error?.message||error).slice(0,140)+' · Tap Retry.');
+  retryTracking.classList.remove('hidden');
 }
+
+retryTracking.onclick=()=>{
+  if(detectBusy||state.captureBusy||state.modelState==='loading')return;
+  state.modelState='idle';state.modelError=null;referenceAnalyzed=-1;
+  initMesh();
+};
+
+// Detect in the actual visible camera crop first, then retry the whole image
+// and a centered crop if needed. Convert the result back to full-source
+// normalized coordinates, so beauty and reference alignment still work.
+async function infer(source,w,h,visibleCrop=null){
+  const model=await initMesh();
+  if(!model||!w||!h)return null;
+  const full={x:0,y:0,width:w,height:h};
+  const center={x:w*.15,y:h*.15,width:w*.7,height:h*.7};
+  const candidates=[visibleCrop||full,full,center];
+  const seen=new Set();
+  for(const region of candidates){
+    if(region.width<2||region.height<2)continue;
+    const key=[region.x,region.y,region.width,region.height].map(Math.round).join(',');
+    if(seen.has(key))continue;seen.add(key);
+    const d=C.dimensions(region,640);
+    if(detectionCanvas.width!==d.width)detectionCanvas.width=d.width;
+    if(detectionCanvas.height!==d.height)detectionCanvas.height=d.height;
+    detectionContext.setTransform(1,0,0,1,0,0);
+    detectionContext.clearRect(0,0,d.width,d.height);
+    detectionContext.drawImage(source,region.x,region.y,region.width,region.height,0,0,d.width,d.height);
+    // Explicit pixel data avoids depending on direct live-video texture upload.
+    const rgba=detectionContext.getImageData(0,0,d.width,d.height);
+    const detected=model.detect(rgba).faceLandmarks?.[0];
+    if(detected&&detected.length>=468){
+      return detected.map(p=>({
+        x:(region.x+p.x*region.width)/w,
+        y:(region.y+p.y*region.height)/h,
+        z:(p.z||0)*region.width/w
+      }));
+    }
+  }
+  return null;
+}
+
 function trackingWanted(){return (!!state.reference&&!state.transform.hidden)||C.faceBeauty(state.beauty)}
 function modalOpen(){return !$('savedModal').classList.contains('hidden')||!$('comparisonModal').classList.contains('hidden')}
-function scheduleTracking(){if(trackingWanted())initMesh()}
+function scheduleTracking(){if(trackingWanted()&&state.modelState!=='error')initMesh()}
+let lastInference=0;
 async function detectTick(){
   if(document.hidden||modalOpen()||detectBusy||state.captureBusy||!trackingWanted()||state.modelState==='error')return;
-  detectBusy=true;
+  if(performance.now()-lastInference<220)return;
+  if(!state.reference&&!hasFrame())return;
+  lastInference=performance.now();detectBusy=true;
   try{
-    // Use a single graph. Reset the tracker when changing from a still/reference to live.
     if(state.reference&&referenceAnalyzed!==state.refGeneration){
       const gen=state.refGeneration,img=state.reference;
-      const m=await initMesh();if(!m)return;
-      if(state.livePoints&&m.reset)m.reset();
       const points=await infer(img,img.naturalWidth,img.naturalHeight);
+      if(state.modelState==='error')return;
       if(gen===state.refGeneration){state.refPoints=points;referenceAnalyzed=gen}
-      if(m.reset)m.reset();state.livePoints=null;state.liveAt=0;
     }else if(hasFrame()){
-      const epoch=state.epoch,points=await infer(video,video.videoWidth,video.videoHeight);
-      if(epoch===state.epoch&&!document.hidden&&!modalOpen()){state.livePoints=points;state.liveAt=performance.now();setBeautyStatus(points?'Face detected · effects track one face':'No face detected · facial effects paused')}
+      const epoch=state.epoch;
+      const points=await infer(video,video.videoWidth,video.videoHeight,frameCrop());
+      if(state.modelState==='error')return;
+      if(epoch===state.epoch&&!document.hidden&&!modalOpen()){
+        state.livePoints=points;state.liveAt=performance.now();
+        setBeautyStatus(points?'Face detected · beauty effects active':'No face detected · move closer and face the camera in good light');
+      }
     }
-  }catch(e){console.warn('Inference:',e);state.livePoints=null;state.modelState='error';setBeautyStatus('Face tracking failed. Reload to retry; color effects still work.')}
+  }catch(error){trackingFailed(error)}
   finally{detectBusy=false;updateAlignment()}
 }
 setInterval(detectTick,130);
-function recentPoints(){return performance.now()-state.liveAt<700?state.livePoints:null}
+function recentPoints(){return performance.now()-state.liveAt<1100?state.livePoints:null}
 function updateAlignment(){
   let message='Select a reference to align';
   if(state.reference){
@@ -363,7 +454,7 @@ async function takePhoto(){
       const deadline=performance.now()+10000;
       while(detectBusy&&performance.now()<deadline)await sleep(50);
       if(!detectBusy&&state.modelState!=='error'){
-        try{detectBusy=true;points=await infer(source,sw,sh)}catch(e){console.warn('Capture tracking',e)}finally{detectBusy=false}
+        try{detectBusy=true;points=await infer(source,sw,sh,c)}catch(e){console.warn('Capture tracking',e)}finally{detectBusy=false}
       }
     }
     const output=document.createElement('canvas');output.width=d.width;output.height=d.height;
