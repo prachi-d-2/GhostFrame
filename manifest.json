@@ -1,0 +1,13 @@
+{
+  "name": "GhostFrame Studio",
+  "short_name": "GhostFrame",
+  "description": "Live reference overlays, framing and local beauty effects.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#101013",
+  "theme_color": "#101013",
+  "icons": [{"src":"./icon.jpg","sizes":"736x736","type":"image/jpeg","purpose":"any"}]
+}

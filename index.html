@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101013">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./icon.jpg">
+<link rel="stylesheet" href="./styles.css">
+<title>GhostFrame</title>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand"><span class="brand-dot"></span>GhostFrame <small>STUDIO</small></div>
+    <div class="top-actions">
+      <button id="chooseReference" aria-label="Choose reference">＋ Ref</button>
+      <button id="savedButton">Library</button>
+      <button id="switchCamera" aria-label="Switch front or rear camera">↻ Flip</button>
+    </div>
+  </header>
+  <div class="viewfinder" id="viewfinder">
+    <main class="frame" id="cameraArea" aria-label="Camera viewfinder">
+      <video id="camera" autoplay muted playsinline></video>
+      <canvas id="beautyPreview" class="hidden" aria-hidden="true"></canvas>
+      <div id="overlayLayer"><img id="reference" class="hidden" alt="Reference overlay" draggable="false"></div>
+      <div id="guideGrid" class="guide-grid hidden"></div>
+      <div class="view-info"><span id="lensLabel">Camera off</span><span id="ratioLabel">3:4</span></div>
+      <div id="alignmentStatus" class="status-pill">Select a reference to align</div>
+      <div id="countdown" class="countdown hidden"></div>
+      <div id="cameraPrompt" class="camera-prompt">
+        <div class="camera-symbol">◎</div><strong>Ready when you are.</strong>
+        <span>Allow camera access to start.</span><button id="startCamera" class="primary">Start camera</button>
+      </div>
+    </main>
+  </div>
+  <section class="controls">
+    <div class="tool-tabs" role="tablist" aria-label="Camera tools">
+      <button class="tab active" role="tab" aria-selected="true" aria-controls="referencePanel" data-panel="referencePanel">Reference</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="beautyPanel" data-panel="beautyPanel">Beauty</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="cameraPanel" data-panel="cameraPanel">Camera</button>
+    </div>
+    <div class="panel" id="referencePanel" role="tabpanel">
+      <div class="slider-row"><label for="opacity">Opacity</label><input id="opacity" type="range" min="0" max="100" value="45"><output id="opacityValue">45%</output></div>
+      <div class="slider-row"><label for="scale">Scale</label><input id="scale" type="range" min="20" max="300" value="100"><output id="scaleValue">100%</output></div>
+      <div class="button-row">
+        <button id="mirrorReference" aria-pressed="false">Mirror</button><button id="resetOverlay">Reset</button><button id="toggleGrid" aria-pressed="false">Grid</button><button id="hideReference" aria-pressed="false">Hide</button><button id="clearReference">Clear</button>
+      </div>
+      <p class="hint">Drag to move • pinch to resize & rotate • overlay is never saved in photos.</p>
+    </div>
+    <div class="panel hidden" id="beautyPanel" role="tabpanel">
+      <div class="button-row presets" aria-label="Beauty presets">
+        <button data-preset="off" class="active">Off</button><button data-preset="natural">Natural</button><button data-preset="glam">Glam</button><button data-preset="strong">Strong</button>
+      </div>
+      <div id="beautyControls"></div>
+      <div class="color-controls"><label>Lip tint <input id="lipColor" type="color" value="#bf536d"></label><label>Blush tint <input id="blushColor" type="color" value="#e98791"></label></div>
+      <div class="button-row"><button id="compareBeauty" aria-pressed="false">Before / after</button><button id="resetBeauty">Reset beauty</button></div>
+      <p class="hint" id="beautyStatus" role="status">Face tracking starts when needed.</p>
+    </div>
+    <div class="panel hidden" id="cameraPanel" role="tabpanel">
+      <div class="setting"><label for="aspect">Photo ratio (width:height)</label><select id="aspect"><option value="3:4">3:4 Portrait</option><option value="4:3">4:3 Landscape</option><option value="6:9">6:9 Portrait</option><option value="9:16">9:16 Portrait</option><option value="16:9">16:9 Landscape</option><option value="1:1">1:1 Square</option><option value="full">Full camera frame</option></select></div>
+      <div class="setting"><label for="lensSelect">Available cameras</label><select id="lensSelect" disabled><option value="">Allow camera access</option></select></div>
+      <div class="button-row" id="lensButtons"><button id="ultrawide" disabled>0.5×</button><button id="normalLens" disabled>1× / Main</button><button id="teleLens" disabled>Tele</button></div>
+      <div class="slider-row"><label for="cameraZoom">Camera zoom</label><input id="cameraZoom" type="range" min="1" max="1" step=".1" value="1" disabled><output id="cameraZoomValue">—</output></div>
+      <div class="slider-row"><label for="digitalZoom">Digital crop</label><input id="digitalZoom" type="range" min="1" max="3" step=".1" value="1"><output id="digitalZoomValue">1×</output></div>
+      <p id="lensHelp" class="hint">Lens and camera zoom depend on what the browser exposes. Digital crop cannot widen the camera.</p>
+      <div class="button-row"><button id="mirrorSelfie" aria-pressed="true">Mirror selfie: on</button><button id="retryCamera">Restart camera</button></div>
+    </div>
+    <div class="shutter-row">
+      <select id="timer" aria-label="Shutter timer"><option value="0">Timer off</option><option value="3">3 sec</option><option value="5">5 sec</option><option value="10">10 sec</option></select>
+      <button id="capture" disabled aria-label="Take photo"><span></span></button>
+      <button id="quickAspect" aria-label="Cycle image aspect ratio">3:4</button>
+    </div>
+    <div id="appStatus" class="small-status" role="status">Camera is off.</div>
+  </section>
+</div>
+<input id="referencePicker" type="file" accept="image/*" hidden>
+<input id="backupPicker" type="file" accept=".json,application/json" hidden>
+<div class="modal hidden" id="savedModal" role="dialog" aria-modal="true" aria-labelledby="libraryTitle">
+ <div class="modal-content">
+   <div class="modal-header"><div><h2 id="libraryTitle">Reference library</h2><p id="libraryCount" class="hint"></p></div><button id="closeSaved">Done</button></div>
+   <div class="library-toolbar">
+     <button id="saveCurrentReference" class="primary">＋ Save current</button><button id="newFolder">＋ Folder</button>
+   </div>
+   <div class="setting"><label for="folderFilter">Folder</label><select id="folderFilter"></select></div>
+   <div class="setting"><label for="sortReferences">Sort by</label><select id="sortReferences"><option value="newest">Newest saved</option><option value="oldest">Oldest saved</option><option value="name">Name A–Z</option><option value="used">Last used</option></select></div>
+   <div class="setting"><label for="searchReferences">Search</label><input id="searchReferences" type="search" placeholder="Reference name"></div>
+   <div class="button-row"><button id="renameFolder" disabled>Rename folder</button><button id="deleteFolder" disabled>Delete folder</button></div>
+   <div id="libraryStatus" class="hint" role="status"></div>
+   <div id="savedGrid" class="saved-grid"></div>
+   <div class="button-row backup"><button id="exportLibrary">Export backup</button><button id="importLibrary">Import backup</button></div>
+   <p class="hint">Stored on this device/browser. Back up before clearing storage or changing websites.</p>
+ </div>
+</div>
+<div class="modal hidden" id="comparisonModal" role="dialog" aria-modal="true" aria-labelledby="photoTitle">
+ <div class="modal-content">
+   <div class="modal-header"><h2 id="photoTitle">Your photo</h2><button id="closeComparison">Done</button></div>
+   <div class="comparison" id="comparison"><div id="compareReferenceWrap"><p class="hint">Inspiration</p><img id="comparisonReference" alt="Reference"></div><div><p class="hint">Captured photo</p><img id="comparisonCaptured" alt="Captured picture"></div></div>
+   <p class="hint" id="captureDetails"></p>
+   <div class="button-row"><button class="primary" id="sharePhoto">Save / Share photo</button><button id="downloadPhoto">Download JPG</button></div>
+   <p class="hint">On iPhone, use Save / Share → Save Image if offered.</p>
+ </div>
+</div>
+<script defer src="./core.js"></script>
+<script defer src="./library.js"></script>
+<script defer src="./app.js"></script>
+</body>
+</html>
