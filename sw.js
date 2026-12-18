@@ -1,7 +1,7 @@
 /* App shell installs quickly. Large model assets are cached on first use.
    Only this app's own cache versions are removed. */
-const CACHE='ghostframe-studio-v4.1';
-const MODEL_CACHE='ghostframe-facemesh-0.4.1633559619';
+const CACHE='ghostframe-studio-v4.2-beauty';
+const MODEL_CACHE='ghostframe-face-models-v2';
 const SHELL=['./','./index.html','./styles.css','./core.js','./library.js','./app.js','./manifest.json','./icon.jpg'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
@@ -12,7 +12,7 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
 self.addEventListener('fetch',event=>{
   const request=event.request,url=new URL(request.url);
   if(request.method!=='GET'||url.origin!==self.location.origin||!url.href.startsWith(self.registration.scope))return;
-  if(url.pathname.includes('/vendor/face_mesh/')){
+  if((url.pathname.includes('/vendor/face_mesh/')||url.pathname.includes('/vendor/face_landmarker/'))){
     event.respondWith((async()=>{const cache=await caches.open(MODEL_CACHE),cached=await cache.match(request);
       if(cached)return cached;
       const response=await fetch(request);if(response.ok)try{await cache.put(request,response.clone())}catch{}
